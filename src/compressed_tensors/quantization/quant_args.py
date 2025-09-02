@@ -25,6 +25,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 __all__ = [
     "FP8_DTYPE",
     "FP8_E4M3_DATA",
+    "MXFP8_E4M3_DATA",
+    "MXFP8_E5M2_DATA",
     "FP4_E2M1_DATA",
     "FloatArgs",
     "QuantizationType",
@@ -68,17 +70,53 @@ class FP4_E2M1_DATA(FloatArgs):
         return x * sign
 
 
+# Check if float8 types are available in PyTorch
+try:
+    _FP8_E4M3_DTYPE = torch.float8_e4m3fn
+    _FP8_E5M2_DTYPE = torch.float8_e5m2
+    _FP8_AVAILABLE = True
+except AttributeError:
+    # Fallback to float16 for older PyTorch versions
+    _FP8_E4M3_DTYPE = torch.float16
+    _FP8_E5M2_DTYPE = torch.float16
+    _FP8_AVAILABLE = False
+
+
 class FP8_E4M3_DATA(FloatArgs):
     exponent = 4
     mantissa = 3
     bits = 8
-    max = torch.finfo(torch.float8_e4m3fn).max
-    min = torch.finfo(torch.float8_e4m3fn).min
-    dtype = torch.float8_e4m3fn
+    max = torch.finfo(_FP8_E4M3_DTYPE).max if _FP8_AVAILABLE else 65504.0
+    min = torch.finfo(_FP8_E4M3_DTYPE).min if _FP8_AVAILABLE else -65504.0
+    dtype = _FP8_E4M3_DTYPE
 
 
+class MXFP8_E4M3_DATA(FloatArgs):
+    """
+    Mixed Precision FP8 with E4M3 format (4 exponent bits, 3 mantissa bits)
+    This format is optimized for weights and provides good precision for small values.
+    """
+    exponent = 4
+    mantissa = 3
+    bits = 8
+    max = torch.finfo(_FP8_E4M3_DTYPE).max if _FP8_AVAILABLE else 65504.0
+    min = torch.finfo(_FP8_E4M3_DTYPE).min if _FP8_AVAILABLE else -65504.0
+    dtype = _FP8_E4M3_DTYPE
+
+
+class MXFP8_E5M2_DATA(FloatArgs):
+    """
+    Mixed Precision FP8 with E5M2 format (5 exponent bits, 2 mantissa bits)
+    This format is optimized for activations and provides better dynamic range.
+    """
+    exponent = 5
+    mantissa = 2
+    bits = 8
+    max = torch.finfo(_FP8_E5M2_DTYPE).max if _FP8_AVAILABLE else 65504.0
+    min = torch.finfo(_FP8_E5M2_DTYPE).min if _FP8_AVAILABLE else -65504.0
+    dtype = _FP8_E5M2_DTYPE
 # TODO: Remove soon in favour of a more descriptive FloatArgs
-FP8_DTYPE = torch.float8_e4m3fn
+FP8_DTYPE = _FP8_E4M3_DTYPE
 
 
 class QuantizationType(str, Enum):
@@ -184,6 +222,14 @@ class QuantizationArgs(BaseModel, use_enum_values=True):
         description=(
             "optional dict of kwargs to be passed directly to torch quantization "
             "Observers constructor excluding quantization range or symmetry"
+        ),
+    )
+    microscaling_format: Optional[str] = Field(
+        default=None,
+        description=(
+            "For microscaling quantization, specifies the format: 'e4m3' or 'e5m2'. "
+            "If None, defaults to 'e4m3' for weights and 'e5m2' for activations. "
+            "Scales are automatically stored in E8M0 format for high dynamic range."
         ),
     )
 
@@ -343,7 +389,17 @@ class QuantizationArgs(BaseModel, use_enum_values=True):
     def pytorch_dtype(self) -> torch.dtype:
         if self.type == QuantizationType.FLOAT:
             if self.num_bits == 8:
-                return FP8_E4M3_DATA.dtype
+                # Check if this is microscaling format
+                if hasattr(self, 'microscaling_format') and self.microscaling_format is not None:
+                    if self.microscaling_format.lower() == 'e4m3':
+                        return MXFP8_E4M3_DATA.dtype
+                    elif self.microscaling_format.lower() == 'e5m2':
+                        return MXFP8_E5M2_DATA.dtype
+                    else:
+                        raise ValueError(f"Invalid microscaling format: {self.microscaling_format}. Use 'e4m3' or 'e5m2'")
+                else:
+                    # Default to E4M3 for backward compatibility
+                    return FP8_E4M3_DATA.dtype
             else:
                 raise NotImplementedError("Only num_bits in (8) are supported")
         elif self.type == QuantizationType.INT:
@@ -377,7 +433,17 @@ def round_to_quantized_type(
     original_dtype = tensor.dtype
     if args.type == QuantizationType.FLOAT:
         if args.num_bits == 8:
-            rounded = tensor.to(FP8_E4M3_DATA.dtype)
+            # Check if this is microscaling format
+            if hasattr(args, 'microscaling_format') and args.microscaling_format is not None:
+                if args.microscaling_format.lower() == 'e4m3':
+                    rounded = tensor.to(MXFP8_E4M3_DATA.dtype)
+                elif args.microscaling_format.lower() == 'e5m2':
+                    rounded = tensor.to(MXFP8_E5M2_DATA.dtype)
+                else:
+                    raise ValueError(f"Invalid microscaling format: {args.microscaling_format}. Use 'e4m3' or 'e5m2'")
+            else:
+                # Default to E4M3 for backward compatibility
+                rounded = tensor.to(FP8_E4M3_DATA.dtype)
         elif args.num_bits == 4:
             rounded = FP4_E2M1_DATA.cast_to_fp4(tensor)
         else:

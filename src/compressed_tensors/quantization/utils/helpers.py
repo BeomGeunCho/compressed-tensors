@@ -20,6 +20,8 @@ import torch
 from compressed_tensors.quantization.quant_args import (
     FP4_E2M1_DATA,
     FP8_E4M3_DATA,
+    MXFP8_E4M3_DATA,
+    MXFP8_E5M2_DATA,
     FloatArgs,
     QuantizationArgs,
     QuantizationStrategy,
@@ -64,6 +66,18 @@ def is_fp4(quantization_args: QuantizationArgs):
     )
 
 
+def is_microscaling(quantization_args: QuantizationArgs):
+    """
+    Check if the quantization args specify microscaling format
+    """
+    return (
+        quantization_args.num_bits == 8
+        and quantization_args.type == QuantizationType.FLOAT
+        and hasattr(quantization_args, 'microscaling_format')
+        and quantization_args.microscaling_format is not None
+    )
+
+
 def calculate_qparams(
     min_vals: Tensor,
     max_vals: Tensor,
@@ -94,6 +108,8 @@ def calculate_qparams(
 
     if is_fp4(quantization_args=quantization_args):
         zp_dtype = FP8_E4M3_DATA.dtype
+    elif is_microscaling(quantization_args=quantization_args):
+        zp_dtype = quantization_args.pytorch_dtype()
     else:
         zp_dtype = quantization_args.pytorch_dtype()
 
@@ -219,6 +235,7 @@ def calculate_range(quantization_args: QuantizationArgs, device: str) -> Tuple:
         q_min = torch.tensor(-bit_range / 2, device=device)
     elif quantization_args.type == QuantizationType.FLOAT:
         if quantization_args.num_bits == 8:
+            # Default to E4M3 for backward compatibility
             q_max = torch.tensor(FP8_E4M3_DATA.max, device=device)
             q_min = torch.tensor(FP8_E4M3_DATA.min, device=device)
         elif quantization_args.num_bits == 4:

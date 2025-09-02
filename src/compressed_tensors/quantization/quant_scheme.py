@@ -296,6 +296,45 @@ FP8_BLOCK = dict(
     ),
 )
 
+# MXFP8 weights (E4M3) and MXFP8 dynamic activations (E5M2) quantization
+# Mixed precision format optimized for different tensor types
+# Weights use TENSOR_GROUP for block-wise scaling with block size 32, activations use TOKEN for dynamic quantization
+MXFP8 = dict(
+    weights=QuantizationArgs(
+        num_bits=8,
+        type=QuantizationType.FLOAT,
+        strategy=QuantizationStrategy.TENSOR_GROUP,
+        symmetric=True,
+        dynamic=False,
+        group_size=32,
+        microscaling_format="e4m3",  # E4M3 optimized for weights
+    ),
+    input_activations=QuantizationArgs(
+        num_bits=8,
+        type=QuantizationType.FLOAT,
+        strategy=QuantizationStrategy.TOKEN,
+        symmetric=True,
+        dynamic=True,
+        observer=None,
+        microscaling_format="e5m2",  # E5M2 optimized for activations
+    ),
+)
+
+
+
+# MXFP8 weights only quantization (E4M3)
+MXFP8A16 = dict(
+    weights=QuantizationArgs(
+        num_bits=8,
+        type=QuantizationType.FLOAT,
+        strategy=QuantizationStrategy.TENSOR_GROUP,
+        symmetric=True,
+        dynamic=False,
+        group_size=32,
+        microscaling_format="e4m3",  # E4M3 optimized for weights
+    )
+)
+
 PRESET_SCHEMES = {
     # Unquantized (no-op)
     "UNQUANTIZED": UNQUANTIZED,
@@ -313,4 +352,7 @@ PRESET_SCHEMES = {
     "FP8_BLOCK": FP8_BLOCK,
     "NVFP4A16": NVFP4A16,
     "NVFP4": NVFP4,
+    # Mixed precision float8 schemes
+    "MXFP8": MXFP8,
+    "MXFP8A16": MXFP8A16,
 }
